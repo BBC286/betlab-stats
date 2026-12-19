@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BetLab Stats</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#1f2327);--line:light-dark(#b9c1c8,#2f353b);--ink:light-dark(#101316,#eef1f3);--mute:light-dark(#4d5760,#9aa4ad);--red:#e8251a;--ok:light-dark(#0b7a3e,#3ddc84);--ko:light-dark(#c4160d,#ff5a4f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+h2{font-size:24px;margin-bottom:10px}
+.mute{color:var(--mute)}.ok{color:var(--ok)}.ko{color:var(--ko)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:13px;color:var(--mute);font-weight:600;cursor:pointer}
+td:first-child,th:first-child{white-space:normal;min-width:150px}
+select,input,button{font:inherit;font-size:16px;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px}
+button{cursor:pointer;background:var(--panel)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:#101316;color:#eef1f3;border-bottom:4px solid var(--red)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;padding-block:16px}
+header h1{font-size:34px}header p{margin:2px 0 0;color:#9aa4ad;font-size:14px}
+nav{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px}
+nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:9px 14px;background:var(--panel);font-size:15px}
+</style>
+<header><div class="wrap"><div><h1>BetLab Stats</h1><p id="upd">Chargement des données…</p></div>
+<label class="mute" style="color:#9aa4ad">Journée <select id="day"></select></label></div></header>
+<nav><div class="wrap"><a href="#jour">Journée</a><a href="#combos">Combinés</a><a href="#picks">Sélections du jour</a><a href="#tendances">Tendances</a><a href="#profils">Championnats</a><a href="#equipes">Équipes</a></div></nav>
+
+<style>
+.bars{display:grid;gap:8px;margin-top:6px}
+.bar{display:grid;grid-template-columns:9em minmax(0,1fr) 3.5em;gap:10px;align-items:center}
+.bar i{display:block;height:18px;border-radius:4px;background:var(--line);position:relative;overflow:hidden}
+.bar i b{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.bar span:last-child{text-align:right;font-weight:600}
+.lead{display:flex;flex-wrap:wrap;gap:24px;align-items:end}
+.big{font-family:"Inter Tight",sans-serif;font-size:52px;font-weight:700;line-height:1}
+#err{display:none;background:var(--ko);color:#fff;border-radius:12px;padding:12px 16px;margin-top:14px}
+</style>
+<main class="wrap" style="padding-bottom:60px">
+<div id="err"></div>
+
+<section class="card" id="jour">
+<div class="lead"><div><span class="mute">Matchs terminés</span><div class="big" id="d-n">—</div></div><div class="mute" id="d-goals"></div></div>
+<div class="bars" id="d-bars"></div>
+<h3 style="font-size:20px;margin:18px 0 6px">Par championnat <span class="mute" style="font-size:14px;font-weight:400">· clique sur une colonne pour trier</span></h3>
+<div class="scroll"><table id="d-tab"></table></div>
+</section>
+
+<style>
+.combo{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px}
+.combo .head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:600}
+.combo ul{margin:8px 0 0;padding-left:18px}
+</style>
+<section class="card" id="combos">
+<h2>Combinés proposés (visés ~1,40 chez le bookmaker)</h2>
+<p class="mute" style="margin:0">Construits à partir des stats des équipes. La « cote juste » est celle qui correspond à la probabilité estimée. <b>Ne joue un combiné que si la cote réelle de ton bookmaker est au moins égale à la cote juste</b> : en dessous, il n'y a pas de valeur.</p>
+<div id="c-list"></div>
+</section>
+
+<section class="card" id="picks">
+<h2>Sélections les plus solides du jour</h2>
+<p class="mute" style="margin:0 0 8px">Une sélection par match, classées par probabilité estimée.</p>
+<div class="scroll"><table id="p-tab"></table></div>
+</section>
+
+<section class="card" id="tendances">
+<h2>Tendances</h2>
+<div class="scroll"><table id="t-tab"></table></div>
+<h3 style="font-size:20px;margin:18px 0 6px">Évolution jour par jour</h3>
+<label class="mute">Marché <select id="t-mk"></select></label>
+<div class="bars" id="t-series" style="margin-top:10px"></div>
+</section>
+
+<section class="card" id="profils">
+<h2>Profils des championnats (30 derniers jours)</h2>
+<p class="mute" style="margin:0 0 8px">Championnats avec au moins 12 matchs. Les conseils sont des tendances statistiques, à confirmer match par match.</p>
+<input id="pr-q" placeholder="Rechercher un championnat (ex : France)" style="width:100%;max-width:420px">
+<div class="scroll"><table id="pr-tab"></table></div>
+</section>
+
+<section class="card" id="equipes">
+<h2>Équipes (60 derniers jours)</h2>
+<input id="eq-q" placeholder="Rechercher une équipe ou un championnat" style="width:100%;max-width:420px">
+<div class="scroll"><table id="eq-tab"></table></div>
+</section>
+<p class="mute" style="font-size:13px">Scores à 90 minutes. Données API-Football. Les probabilités sont des estimations, pas des certitudes.</p>
+</main>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pc=v=>v==null?"—":Math.round(v*100)+" %";
+const fd=s=>s?s.split("-").reverse().join("/"):"";
+const odd=v=>v.toFixed(2).replace(".",",");
+let D,MK,LBL,sortState={};
+const MAIN=["o05","o15","o25","u35","u45","u55","draw","btts"];
+
+function table(el,cols,rows,key){const st=sortState[key]||{};const r=[...rows];if(st.c!=null){const c=cols[st.c];r.sort((a,b)=>{const x=c.v(a),y=c.v(b);return (typeof x==="string"?x.localeCompare(y):(x??-1)-(y??-1))*(st.d||-1)})}
+el.innerHTML=`<thead><tr>${cols.map((c,i)=>`<th data-i="${i}">${esc(c.h)}${st.c===i?(st.d===1?" ▲":" ▼"):""}</th>`).join("")}</tr></thead><tbody>${r.map(x=>`<tr>${cols.map(c=>`<td>${c.f?c.f(x):esc(c.v(x))}</td>`).join("")}</tr>`).join("")}</tbody>`;
+el.onclick=e=>{const th=e.target.closest("th");if(!th)return;const i=+th.dataset.i;sortState[key]={c:i,d:st.c===i?-(st.d||-1):-1};table(el,cols,rows,key)}}
+const mcols=ks=>ks.map(k=>({h:LBL[k],v:x=>x[k],f:x=>pc(x[k])}));
+
+function bars(el,r){el.innerHTML=MAIN.map(k=>`<div class="bar"><span>${esc(LBL[k])}</span><i><b style="width:${(r[k]||0)*100}%"></b></i><span>${pc(r[k])}</span></div>`).join("")}
+
+function showDay(d){const x=D.daily[d];if(!x){$("d-n").textContent="—";$("d-bars").innerHTML="";$("d-tab").innerHTML="";return}
+$("d-n").textContent=x.total.n;$("d-goals").textContent=`${x.total.goals.toString().replace(".",",")} buts par match en moyenne · ${fd(d)}`;bars($("d-bars"),x.total);
+table($("d-tab"),[{h:"Championnat",v:l=>l.name},{h:"Matchs",v:l=>l.n},{h:"Buts/m",v:l=>l.goals},...mcols(MAIN)],x.leagues,"day")}
+
+function render(){
+MK=D.markets.map(m=>m[0]);LBL=Object.fromEntries(D.markets);
+$("upd").textContent=`Mis à jour le ${D.updated} · ${D.dates.length} jours d'historique`;
+if(D.error){$("err").style.display="block";$("err").textContent=D.error}
+$("day").innerHTML=[...D.dates].reverse().map(d=>`<option value="${d}">${fd(d)}</option>`).join("");
+$("day").onchange=()=>showDay($("day").value);showDay(D.dates.at(-1));
+// combinés
+$("c-list").innerHTML=D.combos.length?D.combos.map((c,i)=>`<div class="combo"><div class="head"><span>Combiné ${i+1} · ${c.legs.length} sélections</span><span>Cote juste ${odd(c.fair)} · probabilité estimée ${pc(c.p)}</span></div><ul>${c.legs.map(l=>`<li><b>${esc(l.label)}</b> — ${esc(l.game)} <span class="mute">(${esc(l.league)}, ${esc(l.time)}) · ${pc(l.p)} · cote juste ${odd(l.fair)}</span></li>`).join("")}</ul></div>`).join(""):`<p class="mute">Pas de combiné proposé aujourd'hui (pas assez de matchs avec un historique suffisant).</p>`;
+// picks
+table($("p-tab"),[{h:"Heure",v:p=>p.time},{h:"Match",v:p=>p.game,f:p=>`${esc(p.game)}<br><span class="mute" style="font-size:13px">${esc(p.league)}</span>`},{h:"Sélection",v:p=>p.label},{h:"Proba",v:p=>p.p,f:p=>pc(p.p)},{h:"Cote juste",v:p=>p.fair,f:p=>odd(p.fair)}],D.picks,"picks");
+// tendances
+const T=D.trends;table($("t-tab"),[{h:"Période",v:r=>r.l},{h:"Matchs",v:r=>r.n},...mcols(MAIN)],[{l:"7 derniers jours",...T.d7},{l:"30 derniers jours",...T.d30},{l:"Tout l'historique",...T.all}],"tr");
+$("t-mk").innerHTML=MAIN.map(k=>`<option value="${k}">${esc(LBL[k])}</option>`).join("");
+const ser=()=>{const k=$("t-mk").value;$("t-series").innerHTML=[...T.series].reverse().map(s=>`<div class="bar"><span>${fd(s.date)} <span class="mute">(${s.n})</span></span><i><b style="width:${(s[k]||0)*100}%"></b></i><span>${pc(s[k])}</span></div>`).join("")};$("t-mk").onchange=ser;ser();
+// profils
+const prof=()=>{const q=$("pr-q").value.toLowerCase();table($("pr-tab"),[{h:"Championnat",v:l=>l.name,f:l=>`<b>${esc(l.name)}</b><br><span class="mute" style="font-size:13px">${l.tips.map(esc).join(" · ")}</span>`},{h:"Matchs",v:l=>l.n},{h:"Buts/m",v:l=>l.goals},...mcols(["o15","o25","u35","u45","u55","draw","x1"])],D.profiles.filter(l=>l.name.toLowerCase().includes(q)),"pr")};$("pr-q").oninput=prof;prof();
+// équipes
+const eq=()=>{const q=$("eq-q").value.toLowerCase();table($("eq-tab"),[{h:"Équipe",v:t=>t.name,f:t=>`${esc(t.name)}<br><span class="mute" style="font-size:13px">${esc(t.league)}</span>`},{h:"Matchs",v:t=>t.n},{h:"Buts/m",v:t=>t.goals},...mcols(["o15","o25","u35","u45","draw","btts"])],D.teams.filter(t=>(t.name+" "+t.league).toLowerCase().includes(q)).slice(0,150),"eq")};$("eq-q").oninput=eq;eq();
+}
+fetch("data.json?"+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{D=j;render()}).catch(()=>{$("upd").textContent="Pas encore de données : le robot n'a pas encore tourné.";});
+}
+</script>
+</body>
+</html>
