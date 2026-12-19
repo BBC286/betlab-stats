@@ -23,6 +23,13 @@ td:first-child,th:first-child{white-space:normal;min-width:150px}
 select,input,button{font:inherit;font-size:16px;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px}
 button{cursor:pointer;background:var(--panel)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.cards{display:grid;gap:8px}
+.ci{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg)}
+.ci h4{margin:0 0 6px;font:600 15px/1.3 Inter,sans-serif}
+.ci .g{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 8px}
+.ci .g div{font-size:15px;font-weight:600}.ci .g span{display:block;font-size:11px;font-weight:400;color:var(--mute);line-height:1.2}
+.sortbar{display:flex;gap:8px;align-items:center;margin:6px 0 10px;font-size:14px;color:var(--mute)}
+.sortbar select{min-height:40px;font-size:15px}
 </style>
 </head>
 <body>
@@ -36,7 +43,7 @@ nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--lin
 </style>
 <header><div class="wrap"><div><h1>BetLab Stats</h1><p id="upd">Chargement des données…</p></div>
 <label class="mute" style="color:#9aa4ad">Journée <select id="day"></select></label></div></header>
-<nav><div class="wrap"><a href="#jour">Journée</a><a href="#combos">Combinés</a><a href="#picks">Sélections du jour</a><a href="#tendances">Tendances</a><a href="#profils">Championnats</a><a href="#equipes">Équipes</a></div></nav>
+<nav><div class="wrap"><a href="#jour">Journée</a><a href="#combos">Combinés</a><a href="#picks">Sélections du jour</a><a href="#rouges">Cartons rouges</a><a href="#tendances">Tendances</a><a href="#profils">Championnats</a><a href="#equipes">Équipes</a></div></nav>
 
 <style>
 .bars{display:grid;gap:8px;margin-top:6px}
@@ -55,7 +62,7 @@ nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--lin
 <div class="lead"><div><span class="mute">Matchs terminés</span><div class="big" id="d-n">—</div></div><div class="mute" id="d-goals"></div></div>
 <div class="bars" id="d-bars"></div>
 <h3 style="font-size:20px;margin:18px 0 6px">Par championnat <span class="mute" style="font-size:14px;font-weight:400">· clique sur une colonne pour trier</span></h3>
-<div class="scroll"><table id="d-tab"></table></div>
+<div id="d-tab"></div>
 </section>
 
 <style>
@@ -72,12 +79,22 @@ nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--lin
 <section class="card" id="picks">
 <h2>Sélections les plus solides du jour</h2>
 <p class="mute" style="margin:0 0 8px">Une sélection par match, classées par probabilité estimée.</p>
-<div class="scroll"><table id="p-tab"></table></div>
+<div id="p-tab"></div>
+</section>
+
+<section class="card" id="rouges">
+<h2>Cartons rouges</h2>
+<p class="mute" style="margin:0 0 8px">Premier carton rouge du match (rouge direct ou 2e jaune), temps réglementaire. « Équipe à 11 » = l'adversaire de l'équipe réduite.</p>
+<label class="mute">Période <select id="r-per"><option value="day">Journée choisie</option><option value="red7">7 derniers jours</option><option value="red30">30 derniers jours</option><option value="red_all">Tout l'historique</option></select></label>
+<div id="r-kpi" class="cards" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:10px"></div>
+<div id="r-bk" style="margin-top:12px"></div>
+<h3 style="font-size:18px;margin:16px 0 6px">Matchs avec carton rouge (journée choisie)</h3>
+<div id="r-list"></div>
 </section>
 
 <section class="card" id="tendances">
 <h2>Tendances</h2>
-<div class="scroll"><table id="t-tab"></table></div>
+<div id="t-tab"></div>
 <h3 style="font-size:20px;margin:18px 0 6px">Évolution jour par jour</h3>
 <label class="mute">Marché <select id="t-mk"></select></label>
 <div class="bars" id="t-series" style="margin-top:10px"></div>
@@ -87,13 +104,13 @@ nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--lin
 <h2>Profils des championnats (30 derniers jours)</h2>
 <p class="mute" style="margin:0 0 8px">Championnats avec au moins 12 matchs. Les conseils sont des tendances statistiques, à confirmer match par match.</p>
 <input id="pr-q" placeholder="Rechercher un championnat (ex : France)" style="width:100%;max-width:420px">
-<div class="scroll"><table id="pr-tab"></table></div>
+<div id="pr-tab"></div>
 </section>
 
 <section class="card" id="equipes">
 <h2>Équipes (60 derniers jours)</h2>
 <input id="eq-q" placeholder="Rechercher une équipe ou un championnat" style="width:100%;max-width:420px">
-<div class="scroll"><table id="eq-tab"></table></div>
+<div id="eq-tab"></div>
 </section>
 <p class="mute" style="font-size:13px">Scores à 90 minutes. Données API-Football. Les probabilités sont des estimations, pas des certitudes.</p>
 </main>
@@ -108,8 +125,12 @@ const odd=v=>v.toFixed(2).replace(".",",");
 let D,MK,LBL,sortState={};
 const MAIN=["o05","o15","o25","u35","u45","u55","draw","btts"];
 
+const mob=()=>matchMedia("(max-width:700px)").matches;
 function table(el,cols,rows,key){const st=sortState[key]||{};const r=[...rows];if(st.c!=null){const c=cols[st.c];r.sort((a,b)=>{const x=c.v(a),y=c.v(b);return (typeof x==="string"?x.localeCompare(y):(x??-1)-(y??-1))*(st.d||-1)})}
-el.innerHTML=`<thead><tr>${cols.map((c,i)=>`<th data-i="${i}">${esc(c.h)}${st.c===i?(st.d===1?" ▲":" ▼"):""}</th>`).join("")}</tr></thead><tbody>${r.map(x=>`<tr>${cols.map(c=>`<td>${c.f?c.f(x):esc(c.v(x))}</td>`).join("")}</tr>`).join("")}</tbody>`;
+if(!rows.length){el.innerHTML=`<p class="mute">Pas encore assez de données : ce tableau se remplit automatiquement au fil des jours.</p>`;return}
+if(mob()){el.innerHTML=`<div class="sortbar">Trier par <select>${cols.map((c,i)=>`<option value="${i}"${st.c===i?" selected":""}>${esc(c.h)}</option>`).join("")}</select></div><div class="cards">${r.map(x=>`<div class="ci"><h4>${cols[0].f?cols[0].f(x):esc(cols[0].v(x))}</h4><div class="g">${cols.slice(1).map(c=>`<div><span>${esc(c.h)}</span>${c.f?c.f(x):esc(c.v(x))}</div>`).join("")}</div></div>`).join("")}</div>`;
+el.querySelector("select").onchange=e=>{const i=+e.target.value;sortState[key]={c:i,d:i===0?1:-1};table(el,cols,rows,key)};return}
+el.innerHTML=`<div class="scroll"><table><thead><tr>${cols.map((c,i)=>`<th data-i="${i}">${esc(c.h)}${st.c===i?(st.d===1?" ▲":" ▼"):""}</th>`).join("")}</tr></thead><tbody>${r.map(x=>`<tr>${cols.map(c=>`<td>${c.f?c.f(x):esc(c.v(x))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 el.onclick=e=>{const th=e.target.closest("th");if(!th)return;const i=+th.dataset.i;sortState[key]={c:i,d:st.c===i?-(st.d||-1):-1};table(el,cols,rows,key)}}
 const mcols=ks=>ks.map(k=>({h:LBL[k],v:x=>x[k],f:x=>pc(x[k])}));
 
@@ -117,14 +138,22 @@ function bars(el,r){el.innerHTML=MAIN.map(k=>`<div class="bar"><span>${esc(LBL[k
 
 function showDay(d){const x=D.daily[d];if(!x){$("d-n").textContent="—";$("d-bars").innerHTML="";$("d-tab").innerHTML="";return}
 $("d-n").textContent=x.total.n;$("d-goals").textContent=`${x.total.goals.toString().replace(".",",")} buts par match en moyenne · ${fd(d)}`;bars($("d-bars"),x.total);
-table($("d-tab"),[{h:"Championnat",v:l=>l.name},{h:"Matchs",v:l=>l.n},{h:"Buts/m",v:l=>l.goals},...mcols(MAIN)],x.leagues,"day")}
+table($("d-tab"),[{h:"Championnat",v:l=>l.name},{h:"Matchs",v:l=>l.n},{h:"Buts/m",v:l=>l.goals},...mcols(MAIN)],x.leagues,"day");reds()}
+const RES={win:"victoire de l'équipe à 11",draw:"nul",loss:"victoire de l'équipe à 10"};
+function reds(){if(!D)return;const per=$("r-per").value,d=$("day").value;const R=per==="day"?(D.daily[d]||{}).red||{}:D.trends[per]||{};
+if(!R.tracked){$("r-kpi").innerHTML=`<p class="mute">Les données de cartons rouges sont collectées depuis le 19/12. Elles apparaîtront après le prochain passage du robot.</p>`;$("r-bk").innerHTML="";}
+else if(!R.n){$("r-kpi").innerHTML=`<p class="mute">Aucun carton rouge sur ${R.tracked} matchs analysés.</p>`;$("r-bk").innerHTML=""}
+else{const k=[["Matchs avec rouge",`${R.n} / ${R.tracked}`],["L'équipe à 11 gagne",pc(R.win)],["Match nul",pc(R.draw)],["L'équipe à 10 gagne",pc(R.loss)],["Au moins 1 but après le rouge",pc(R.goal_after)],["Au moins 2 buts après",pc(R.two_after)],["Buts après le rouge (moy.)",String(R.avg_after).replace(".",",")],["L'équipe à 11 marque après",pc(R.scored11)]];
+$("r-kpi").innerHTML=k.map(([a,b])=>`<div class="ci"><span class="mute" style="font-size:13px">${esc(a)}</span><div style="font:700 24px 'Inter Tight',sans-serif">${esc(b)}</div></div>`).join("");
+$("r-bk").innerHTML=R.buckets&&R.buckets.length?`<h3 style="font-size:16px;margin:4px 0 6px">Selon la minute du rouge</h3><div class="cards">${R.buckets.map(b=>`<div class="ci"><h4>Rouge entre la ${esc(b.name)} <span class="mute" style="font-weight:400">(${b.n} matchs)</span></h4><div class="g" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><span>Équipe à 11 gagne</span>${pc(b.win)}</div><div><span>≥ 1 but après</span>${pc(b.goal_after)}</div><div><span>Buts après (moy.)</span>${String(b.avg_after).replace(".",",")}</div></div></div>`).join("")}</div>`:""}
+const L=(D.daily[d]||{}).red_list||[];$("r-list").innerHTML=L.length?`<div class="cards">${L.map(x=>`<div class="ci"><h4>${esc(x.game)} <span class="mute" style="font-weight:400;font-size:13px">· ${esc(x.league)}</span></h4><div class="g"><div><span>Rouge</span>${x.min}e</div><div><span>Réduite</span>${esc(x.team10)}</div><div><span>Score au rouge</span>${esc(x.score_at)}</div><div><span>Final</span>${esc(x.final)}</div></div><p class="mute" style="margin:6px 0 0;font-size:13px">${x.after} but${x.after>1?"s":""} après le rouge · ${esc(RES[x.res])}</p></div>`).join("")}</div>`:`<p class="mute">Aucun match avec carton rouge pour cette journée (ou données pas encore collectées).</p>`}
 
 function render(){
 MK=D.markets.map(m=>m[0]);LBL=Object.fromEntries(D.markets);
 $("upd").textContent=`Mis à jour le ${D.updated} · ${D.dates.length} jours d'historique`;
 if(D.error){$("err").style.display="block";$("err").textContent=D.error}
 $("day").innerHTML=[...D.dates].reverse().map(d=>`<option value="${d}">${fd(d)}</option>`).join("");
-$("day").onchange=()=>showDay($("day").value);showDay(D.dates.at(-1));
+$("day").onchange=()=>showDay($("day").value);$("r-per").onchange=reds;showDay(D.dates.at(-1));
 // combinés
 $("c-list").innerHTML=D.combos.length?D.combos.map((c,i)=>`<div class="combo"><div class="head"><span>Combiné ${i+1} · ${c.legs.length} sélections</span><span>Cote juste ${odd(c.fair)} · probabilité estimée ${pc(c.p)}</span></div><ul>${c.legs.map(l=>`<li><b>${esc(l.label)}</b> — ${esc(l.game)} <span class="mute">(${esc(l.league)}, ${esc(l.time)}) · ${pc(l.p)} · cote juste ${odd(l.fair)}</span></li>`).join("")}</ul></div>`).join(""):`<p class="mute">Pas de combiné proposé aujourd'hui (pas assez de matchs avec un historique suffisant).</p>`;
 // picks
@@ -138,6 +167,7 @@ const prof=()=>{const q=$("pr-q").value.toLowerCase();table($("pr-tab"),[{h:"Cha
 // équipes
 const eq=()=>{const q=$("eq-q").value.toLowerCase();table($("eq-tab"),[{h:"Équipe",v:t=>t.name,f:t=>`${esc(t.name)}<br><span class="mute" style="font-size:13px">${esc(t.league)}</span>`},{h:"Matchs",v:t=>t.n},{h:"Buts/m",v:t=>t.goals},...mcols(["o15","o25","u35","u45","draw","btts"])],D.teams.filter(t=>(t.name+" "+t.league).toLowerCase().includes(q)).slice(0,150),"eq")};$("eq-q").oninput=eq;eq();
 }
+let rz;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>D&&render(),250)});
 fetch("data.json?"+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{D=j;render()}).catch(()=>{$("upd").textContent="Pas encore de données : le robot n'a pas encore tourné.";});
 }
 </script>

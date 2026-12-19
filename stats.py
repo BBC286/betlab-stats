@@ -51,6 +51,44 @@ def api(day):
     return res.get("response", [])
 
 
+def api_events(ids):
+    """Événements (buts, cartons) de 20 matchs maximum par requête."""
+    global calls
+    calls += 1
+    url = "https://v3.football.api-sports.io/fixtures?ids=" + "-".join(str(i) for i in ids)
+    req = urllib.request.Request(url, headers={"x-apisports-key": API_KEY})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        res = json.load(r)
+    if res.get("errors"):
+        raise RuntimeError(json.dumps(res["errors"], ensure_ascii=False))
+    out = {}
+    for f in res.get("response", []):
+        ev = []
+        for e in f.get("events") or []:
+            t, d = e.get("type"), e.get("detail") or ""
+            el = (e.get("time") or {}).get("elapsed")
+            if el is None or el > 90:  # on reste sur le temps réglementaire
+                continue
+            ex = (e.get("time") or {}).get("extra") or 0
+            if t == "Goal" and "Missed" not in d:
+                ev.append(["G", el, ex, (e.get("team") or {}).get("id"), d])
+            elif t == "Card" and ("Red" in d or "Second Yellow" in d):
+                ev.append(["R", el, ex, (e.get("team") or {}).get("id"), d])
+        out[f["fixture"]["id"]] = ev
+    return out
+
+
+def add_events(ms):
+    for k in range(0, len(ms), 20):
+        if calls >= MAX_CALLS - 2:
+            print("Limite de requêtes atteinte : événements incomplets")
+            break
+        chunk = ms[k:k + 20]
+        evs = api_events([m["id"] for m in chunk])
+        for m in chunk:
+            m["ev"] = evs.get(m["id"], [])
+
+
 def slim(f):
     lg, t = f["league"], f["teams"]
     ft = f["score"]["fulltime"]
@@ -92,7 +130,13 @@ def collect(today):
                 raise
             print("Historique plus ancien non accessible :", e)
             break
-        save(f"data/matches/{day}.json", [m for m in ms if m["status"] in DONE and m["h"] is not None and m["a"] is not None])
+        done = [m for m in ms if m["status"] in DONE and m["h"] is not None and m["a"] is not None]
+        if i == 1:
+            try:
+                add_events(done)
+            except Exception as e:
+                print("Événements non récupérés :", e)
+        save(f"data/matches/{day}.json", done)
     fx = [slim(f) for f in api(today.strftime("%Y-%m-%d"))]
     return [m for m in fx if m["status"] in {"NS", "TBD"}]
 
@@ -102,6 +146,61 @@ def rates(ms):
     out = {"n": n, "goals": round(sum(m["h"] + m["a"] for m in ms) / n, 2) if n else 0}
     for k, _, fn in MARKETS:
         out[k] = round(sum(fn(m["h"], m["a"]) for m in ms) / n, 4) if n else None
+    return out
+
+
+def red_info(m):
+    """Analyse d'un match avec carton rouge (premier rouge du match, temps réglementaire)."""
+    ev = m.get("ev")
+    if not ev:
+        return None
+    reds = sorted((e for e in ev if e[0] == "R"), key=lambda e: (e[1], e[2]))
+    if not reds:
+        return None
+    r = reds[0]
+    rt = (r[1], r[2])
+    red_home = r[3] == m["hid"]
+    goals = [e for e in ev if e[0] == "G"]
+    before = [g for g in goals if (g[1], g[2]) <= rt]
+    after = [g for g in goals if (g[1], g[2]) > rt]
+    after_11 = sum(1 for g in after if "Own" not in g[4] and g[3] == (m["aid"] if red_home else m["hid"]))
+    after_10 = sum(1 for g in after if "Own" not in g[4] and g[3] == (m["hid"] if red_home else m["aid"]))
+    h11 = m["a"] if red_home else m["h"]   # buts de l'équipe à 11
+    h10 = m["h"] if red_home else m["a"]   # buts de l'équipe réduite
+    res = "win" if h11 > h10 else "draw" if h11 == h10 else "loss"
+    bh = sum(1 for g in before if (g[3] == m["hid"]) != ("Own" in g[4]))
+    ba = len(before) - bh
+    return {"min": r[1], "side": "home" if red_home else "away", "res": res, "after": len(after),
+            "after11": after_11, "after10": after_10, "score_at": f"{bh}-{ba}", "final": f'{m["h"]}-{m["a"]}',
+            "game": f'{m["home"]} - {m["away"]}', "league": m["league"],
+            "team10": m["home"] if red_home else m["away"]}
+
+
+def red_stats(ms):
+    with_ev = [m for m in ms if "ev" in m]
+    infos = [x for x in (red_info(m) for m in with_ev) if x]
+    n = len(infos)
+    out = {"tracked": len(with_ev), "n": n}
+    if not n:
+        return out
+    out.update(
+        rate=round(n / len(with_ev), 4),
+        win=round(sum(x["res"] == "win" for x in infos) / n, 4),
+        draw=round(sum(x["res"] == "draw" for x in infos) / n, 4),
+        loss=round(sum(x["res"] == "loss" for x in infos) / n, 4),
+        avg_after=round(sum(x["after"] for x in infos) / n, 2),
+        goal_after=round(sum(x["after"] >= 1 for x in infos) / n, 4),
+        two_after=round(sum(x["after"] >= 2 for x in infos) / n, 4),
+        scored11=round(sum(x["after11"] >= 1 for x in infos) / n, 4),
+    )
+    buckets = []
+    for name, a, z in (("0-30e", 0, 30), ("31-60e", 31, 60), ("61-90e", 61, 90)):
+        b = [x for x in infos if a <= x["min"] <= z]
+        if b:
+            buckets.append({"name": name, "n": len(b), "win": round(sum(x["res"] == "win" for x in b) / len(b), 4),
+                            "avg_after": round(sum(x["after"] for x in b) / len(b), 2),
+                            "goal_after": round(sum(x["after"] >= 1 for x in b) / len(b), 4)})
+    out["buckets"] = buckets
     return out
 
 
@@ -125,11 +224,14 @@ def build(today, fixtures):
         return sorted(({"name": k, **rates(v)} for k, v in g.items()), key=lambda x: -x["n"])
 
     # 1. Journées
-    daily = {d: {"total": rates(days[d]), "leagues": by_league(days[d])} for d in dates}
+    daily = {d: {"total": rates(days[d]), "leagues": by_league(days[d]), "red": red_stats(days[d]),
+                 "red_list": sorted((x for x in (red_info(m) for m in days[d]) if x), key=lambda x: x["min"])}
+             for d in dates}
 
     # 2. Tendances
     w7, w30 = window(7), window(30)
     trends = {"d7": rates(w7), "d30": rates(w30), "all": rates(allm),
+              "red7": red_stats(w7), "red30": red_stats(w30), "red_all": red_stats(allm),
               "series": [{"date": d, **{k: daily[d]["total"][k] for k, _, _ in MARKETS}, "n": daily[d]["total"]["n"]} for d in dates[-30:]]}
 
     # 3. Profils des championnats (30 jours, au moins 12 matchs)
