@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 API_KEY = os.environ.get("API_FOOTBALL_KEY", "")
 TZ = "Europe/Paris"
 DONE = {"FT", "AET", "PEN"}
-BACKFILL_DAYS = 45          # profondeur d'historique visée
+BACKFILL_DAYS = 45          # profondeur d'historique visée (limitée par le plan gratuit)
 MAX_CALLS = 80              # sécurité : le plan gratuit autorise ~100 requêtes / jour
 TEAM_WINDOW = 60            # jours pris en compte pour les stats d'équipe
 MARKETS = [  # clé, libellé, fonction(home, away) -> passé ?
@@ -83,7 +83,15 @@ def collect(today):
             continue
         if calls >= MAX_CALLS - 1:
             break
-        ms = [slim(f) for f in api(day)]
+        try:
+            ms = [slim(f) for f in api(day)]
+        except RuntimeError as e:
+            # le plan gratuit ne donne accès qu'aux dates proches (veille / jour / lendemain) :
+            # l'historique se construit donc jour après jour
+            if i == 1:
+                raise
+            print("Historique plus ancien non accessible :", e)
+            break
         save(f"data/matches/{day}.json", [m for m in ms if m["status"] in DONE and m["h"] is not None and m["a"] is not None])
     fx = [slim(f) for f in api(today.strftime("%Y-%m-%d"))]
     return [m for m in fx if m["status"] in {"NS", "TBD"}]
