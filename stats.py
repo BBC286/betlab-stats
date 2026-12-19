@@ -12,7 +12,7 @@ Chaque matin :
 Les scores utilisés sont ceux à 90 minutes (hors prolongations).
 Les probabilités sont des estimations statistiques, pas des certitudes : à comparer avec les cotes.
 """
-import json, os, sys, glob, itertools, urllib.request, urllib.parse
+import json, os, sys, glob, time, itertools, urllib.request, urllib.parse
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,7 +20,7 @@ API_KEY = os.environ.get("API_FOOTBALL_KEY", "")
 TZ = "Europe/Paris"
 DONE = {"FT", "AET", "PEN"}
 BACKFILL_DAYS = 45          # profondeur d'historique visée (limitée par le plan gratuit)
-MAX_CALLS = 80              # sécurité : le plan gratuit autorise ~100 requêtes / jour
+MAX_CALLS = 90              # sécurité : le plan gratuit autorise ~100 requêtes / jour
 TEAM_WINDOW = 60            # jours pris en compte pour les stats d'équipe
 MARKETS = [  # clé, libellé, fonction(home, away) -> passé ?
     ("o05", "+0,5 but", lambda h, a: h + a >= 1),
@@ -51,42 +51,52 @@ def api(day):
     return res.get("response", [])
 
 
-def api_events(ids):
-    """Événements (buts, cartons) de 20 matchs maximum par requête."""
+# Championnats prioritaires pour les événements (le plan gratuit limite le nombre de requêtes)
+TOP_LEAGUES = [39, 140, 135, 78, 61, 2, 3, 848, 62, 94, 88, 144, 203, 40, 136, 79, 141, 179, 197, 207,
+               218, 119, 103, 113, 106, 71, 128, 253, 262, 307, 41, 42, 63, 137, 80, 95, 89]
+EVENTS_BUDGET = 75   # matchs analysés par jour pour les cartons rouges
+RATE_PAUSE = 6.5     # le plan gratuit limite à ~10 requêtes par minute
+
+
+def api_events(fid):
+    """Événements (buts, cartons) d'un match, temps réglementaire uniquement."""
     global calls
     calls += 1
-    url = "https://v3.football.api-sports.io/fixtures?ids=" + "-".join(str(i) for i in ids)
+    time.sleep(RATE_PAUSE)
+    url = f"https://v3.football.api-sports.io/fixtures/events?fixture={fid}"
     req = urllib.request.Request(url, headers={"x-apisports-key": API_KEY})
     with urllib.request.urlopen(req, timeout=60) as r:
         res = json.load(r)
     if res.get("errors"):
         raise RuntimeError(json.dumps(res["errors"], ensure_ascii=False))
-    out = {}
-    for f in res.get("response", []):
-        ev = []
-        for e in f.get("events") or []:
-            t, d = e.get("type"), e.get("detail") or ""
-            el = (e.get("time") or {}).get("elapsed")
-            if el is None or el > 90:  # on reste sur le temps réglementaire
-                continue
-            ex = (e.get("time") or {}).get("extra") or 0
-            if t == "Goal" and "Missed" not in d:
-                ev.append(["G", el, ex, (e.get("team") or {}).get("id"), d])
-            elif t == "Card" and ("Red" in d or "Second Yellow" in d):
-                ev.append(["R", el, ex, (e.get("team") or {}).get("id"), d])
-        out[f["fixture"]["id"]] = ev
-    return out
+    ev = []
+    for e in res.get("response", []):
+        t, d = e.get("type"), e.get("detail") or ""
+        el = (e.get("time") or {}).get("elapsed")
+        if el is None or el > 90:
+            continue
+        ex = (e.get("time") or {}).get("extra") or 0
+        if t == "Goal" and "Missed" not in d:
+            ev.append(["G", el, ex, (e.get("team") or {}).get("id"), d])
+        elif t == "Card" and ("Red" in d or "Second Yellow" in d):
+            ev.append(["R", el, ex, (e.get("team") or {}).get("id"), d])
+    return ev
 
 
 def add_events(ms):
-    for k in range(0, len(ms), 20):
-        if calls >= MAX_CALLS - 2:
-            print("Limite de requêtes atteinte : événements incomplets")
+    rank = {lid: i for i, lid in enumerate(TOP_LEAGUES)}
+    order = sorted(ms, key=lambda m: rank.get(m["lid"], 999))
+    done = 0
+    for m in order:
+        if done >= EVENTS_BUDGET or calls >= MAX_CALLS - 3:
             break
-        chunk = ms[k:k + 20]
-        evs = api_events([m["id"] for m in chunk])
-        for m in chunk:
-            m["ev"] = evs.get(m["id"], [])
+        try:
+            m["ev"] = api_events(m["id"])
+        except RuntimeError as e:
+            print("Événements non récupérés :", e)
+            break
+        done += 1
+    print(f"Événements récupérés pour {done} matchs.")
 
 
 def slim(f):
